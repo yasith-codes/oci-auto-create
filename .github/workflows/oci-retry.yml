@@ -1,0 +1,49 @@
+name: OCI Auto Create Server
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+jobs:
+  retry-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install OCI CLI
+        run: |
+          python3 -m venv ~/oci-venv
+          ~/oci-venv/bin/pip install --quiet oci-cli
+
+      - name: Configure OCI CLI
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_TENANCY: ${{ secrets.OCI_TENANCY }}
+          OCI_KEY_CONTENT: ${{ secrets.OCI_KEY_CONTENT }}
+        run: |
+          mkdir -p ~/.oci
+          printf "%s\n" "$OCI_KEY_CONTENT" > ~/.oci/oci_api_key.pem
+          printf "[DEFAULT]\nuser=%s\nfingerprint=%s\ntenancy=%s\nregion=ap-singapore-1\nkey_file=%s/.oci/oci_api_key.pem\n" \
+            "$OCI_USER" "$OCI_FINGERPRINT" "$OCI_TENANCY" "$HOME" > ~/.oci/config
+          chmod 600 ~/.oci/config ~/.oci/oci_api_key.pem
+
+      - name: Run Stack Apply
+        env:
+          OCI_STACK_ID: ${{ secrets.OCI_STACK_ID }}
+        run: |
+          OCI=~/oci-venv/bin/oci
+
+          DONE=$($OCI resource-manager job list \
+            --stack-id "$OCI_STACK_ID" \
+            --lifecycle-state SUCCEEDED \
+            --query 'data[0].id' \
+            --raw-output 2>/dev/null || true)
+
+          if [ -n "$DONE" ]; then
+            echo "Server already created! Disable this workflow in GitHub Actions."
+            exit 0
+          fi
+
+          $OCI resource-manager job create-apply-job \
+            --stack-id "$OCI_STACK_ID" \
+            --execution-plan-strategy AUTO_APPROVED
